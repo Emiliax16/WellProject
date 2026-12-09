@@ -408,7 +408,7 @@ Las rutas paginadas reciben `page`, que parte en 0, y `size`, que por defecto es
 - **Descripción**: Autenticación de usuario
 - **Body**: `{ email, password }`
 - **Response**: `{ user, token }` (JWT con expiración 24h)
-- **Errores**: 401 "Correo o contraseña incorrectos." tanto si el correo no existe como si la contraseña falla (mismo tiempo de respuesta); 429 tras 5 intentos fallidos de la misma cuenta en 15 minutos; 401 "Recurso no autorizado." si la cuenta está desactivada y no es de admin
+- **Errores**: 401 "Correo o contraseña incorrectos." tanto si el correo no existe como si la contraseña falla (mismo tiempo de respuesta); 429 tras 5 intentos fallidos de la misma cuenta en 15 minutos; 401 si la cuenta está desactivada
 - **Roles**: Público
 
 **POST** `/users/register`
@@ -642,14 +642,14 @@ Las rutas paginadas reciben `page`, que parte en 0, y `size`, que por defecto es
 **POST** `/wellData`
 - **Descripción**: Crear un reporte de telemetría
 - **Body**: `{ code, date, hour, totalizador, caudal, nivel_freatico }`
-- **Response**: WellData object; 404 si `code` no corresponde a un pozo registrado; 400 si ya existe un reporte de ese pozo para esa fecha y hora
+- **Response**: WellData object; 400 si ya existe un reporte de ese pozo para esa fecha y hora
 - **Roles**: Público (usado por dispositivos IoT)
 - **Nota**: Si el pozo está activo, envía automáticamente a DGA (hook `afterCreate`). Acepta coma decimal en `caudal` y `nivel_freatico`, y calcula `realDate` a partir de `date` (`DD/MM/YYYY` o `YYYY-MM-DD`)
 
 **POST** `/massImportWellData`
 - **Descripción**: Importar múltiples reportes en bulk
 - **Body**: Array de reportes, cada uno con los mismos campos que `POST /wellData`
-- **Response**: `{ message, errors }`, donde `errors` lista los reportes descartados por pozo inexistente o por fecha y hora repetidas; 400 si no se creó ninguno
+- **Response**: `{ message, errors }`, donde `errors` lista los reportes descartados; 400 si no se creó ninguno
 - **Roles**: Público
 - **Nota**: Usa `bulkCreate`, que no ejecuta el hook `afterCreate`, así que no envía los reportes a la DGA al crearlos
 
@@ -659,7 +659,7 @@ Las rutas paginadas reciben `page`, que parte en 0, y `size`, que por defecto es
 - **Response**: `{ message }` cuando termina de intentar todos los envíos; 400 si falta `reportIds` o viene vacío; 404 si no encuentra ninguno
 - **Auth**: Requerido (Admin, Company, Normal). Lo usa el portal.
 - **Permisos**: Todos los reportes deben ser de clientes sobre los que quien llama tiene permiso; si alguno no lo es, rechaza la petición completa
-- **Nota**: Busca los reportes en la base y llama directamente al servicio de envío (`processAndPostData`), con hasta 3 envíos simultáneos
+- **Nota**: Busca los reportes en la base y llama directamente al servicio de envío (`processAndPostData`)
 
 **DELETE** `/wellData/bulk`
 - **Descripción**: Eliminar varios reportes
@@ -1107,7 +1107,9 @@ npx sequelize-cli model:generate --name User --attributes name:string,email:stri
 
 1. La instancia no tiene llave de GitHub, así que los cambios se bajan por HTTPS (`git fetch https://github.com/Emiliax16/WellProject.git master`).
 2. La API corre con `node` y no recarga sola: después del merge hay que hacer `docker-compose restart -t 15 api` (sin `-t`, la versión 2.17 corta a los 10 s).
-3. Si cambia `package.json`, la imagen se reconstruye en dos pasos para elegir el momento del corte: primero `docker-compose build api`, que corre con la API arriba, y luego, en un momento sin reportes de pozos, `docker-compose up -d -V --force-recreate --no-deps api`, que recrea el contenedor y deja la API unos segundos sin responder. Nunca `down`, ni `up -d` sin `--no-deps`.
+3. Si cambia `package.json`, la imagen se reconstruye en dos etapas para elegir el momento del corte (paso 8 de `API/documentations/amazon-instance.md`): primero se etiqueta la imagen actual como `wellproject-api:anterior`, para volver atrás sin reconstruir, y se ejecuta `docker-compose build api`, que corre con la API arriba.
+
+   Luego, en un momento sin reportes de pozos, `docker-compose up -d -V --force-recreate --no-deps api` recrea el contenedor y deja la API unos segundos sin responder. Nunca `down`, ni `up -d` sin `--no-deps`.
 4. Antes de migrar, hay que hacer `pg_dump`.
 
 **Variables de entorno**: ver la sección Configuración. Nunca se commitean.

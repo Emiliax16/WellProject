@@ -166,17 +166,17 @@ La instancia no tiene una llave registrada en GitHub, por lo que `git pull origi
    sudo docker exec api npx sequelize-cli@6.6.5 db:migrate
    ```
 
-8. **Solo si cambiaron `package.json`, `package-lock.json`, `docker-compose.yml` o `development.Dockerfile`:** reconstruir la imagen y recrear el contenedor con un volumen de `node_modules` nuevo (`-V`). De lo contrario, el contenedor sigue usando las dependencias antiguas. Se hace en dos comandos para elegir el momento del corte.
+8. **Solo si cambiaron `package.json`, `package-lock.json`, `docker-compose.yml` o `development.Dockerfile`:** reconstruir la imagen y recrear el contenedor con un volumen de `node_modules` nuevo (`-V`). De lo contrario, el contenedor sigue usando las dependencias antiguas. Se hace en dos etapas para elegir el momento del corte.
 
-   Antes de construir, revisar que haya espacio en disco y etiquetar la imagen actual como `wellproject-api:anterior`, para poder volver atrás sin reconstruir. Luego construir la imagen nueva, mientras la versión anterior sigue atendiendo:
+   Antes de construir, revisar que haya espacio en disco y etiquetar la imagen actual como `wellproject-api:anterior`, para poder volver atrás sin reconstruir. Si el paso 8 se repite en el mismo despliegue, no se vuelve a etiquetar, porque la etiqueta quedaría en la imagen nueva. Luego construir la imagen nueva, mientras la versión anterior sigue atendiendo:
 
    ```sh
    df -h /
-   sudo docker tag $(sudo docker inspect --format '{{.Image}}' api) wellproject-api:anterior
+   sudo docker tag $(sudo docker inspect --type container --format '{{.Image}}' api) wellproject-api:anterior
    sudo docker-compose build api
    ```
 
-   El segundo comando recrea el contenedor, y durante unos segundos la API no responde. Se ejecuta en un momento sin reportes de pozos, elegido como se indica al inicio de esta sección. `--force-recreate` asegura que el contenedor se recree aunque docker-compose no detecte el cambio de imagen. El contenedor nuevo ya arranca con el código nuevo, así que en este caso se salta el paso 9:
+   El comando siguiente recrea el contenedor, y durante unos segundos la API no responde. Se ejecuta en un momento sin reportes de pozos, elegido como se indica al inicio de esta sección. `--force-recreate` asegura que el contenedor se recree aunque docker-compose no detecte el cambio de imagen. El contenedor nuevo ya arranca con el código nuevo, así que en este caso se salta el paso 9:
 
    ```sh
    sudo docker-compose up -d -V --force-recreate --no-deps api
@@ -226,7 +226,9 @@ Para volver atrás se mueve el repositorio al commit anotado en `~/deploys.log`.
    sudo docker-compose up -d -V --force-recreate --no-deps api
    ```
 
-   Si esa etiqueta no existe, se repiten los dos comandos del paso 8 sobre el código ya revertido.
+   Si esa etiqueta no existe, se ejecutan `sudo docker-compose build api` y luego `sudo docker-compose up -d -V --force-recreate --no-deps api` sobre el código ya revertido.
+
+   Si el despliegue no había cambiado dependencias, basta con reiniciar la API para que cargue el código anterior: `sudo docker-compose restart -t 15 api`.
 
 ### Aplicar cambios de entorno
 
