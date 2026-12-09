@@ -166,16 +166,20 @@ La instancia no tiene una llave registrada en GitHub, por lo que `git pull origi
    sudo docker exec api npx sequelize-cli@6.6.5 db:migrate
    ```
 
-8. **Solo si cambiaron `package.json`, `package-lock.json`, `docker-compose.yml` o `development.Dockerfile`:** reconstruir la imagen y recrear el contenedor con un volumen de `node_modules` nuevo (`-V`). De lo contrario, el contenedor sigue usando las dependencias antiguas. Se hace en dos comandos para elegir el momento del corte. El primero construye la imagen mientras la versión anterior sigue atendiendo:
+8. **Solo si cambiaron `package.json`, `package-lock.json`, `docker-compose.yml` o `development.Dockerfile`:** reconstruir la imagen y recrear el contenedor con un volumen de `node_modules` nuevo (`-V`). De lo contrario, el contenedor sigue usando las dependencias antiguas. Se hace en dos comandos para elegir el momento del corte.
+
+   Antes de construir, revisar que haya espacio en disco y etiquetar la imagen actual como `wellproject-api:anterior`, para poder volver atrás sin reconstruir. Luego construir la imagen nueva, mientras la versión anterior sigue atendiendo:
 
    ```sh
+   df -h /
+   sudo docker tag $(sudo docker inspect --format '{{.Image}}' api) wellproject-api:anterior
    sudo docker-compose build api
    ```
 
-   El segundo recrea el contenedor, y durante unos segundos la API no responde. Se ejecuta en un momento sin reportes de pozos, elegido como se indica al inicio de esta sección. El contenedor nuevo ya arranca con el código nuevo, así que en este caso se salta el paso 9:
+   El segundo comando recrea el contenedor, y durante unos segundos la API no responde. Se ejecuta en un momento sin reportes de pozos, elegido como se indica al inicio de esta sección. `--force-recreate` asegura que el contenedor se recree aunque docker-compose no detecte el cambio de imagen. El contenedor nuevo ya arranca con el código nuevo, así que en este caso se salta el paso 9:
 
    ```sh
-   sudo docker-compose up -d -V --no-deps api
+   sudo docker-compose up -d -V --force-recreate --no-deps api
    ```
 
    No se usa `up -d --build`, porque recrea el contenedor apenas termina el build, en un momento que no se elige y que puede coincidir con el reporte de un pozo. Como en el resto de la guía, nunca se usa `docker-compose down` ni `up -d` sin `--no-deps`.
@@ -215,7 +219,14 @@ Para volver atrás se mueve el repositorio al commit anotado en `~/deploys.log`.
    git reset --keep <commit-anterior>
    ```
 
-3. Si el despliegue había cambiado dependencias, repetir los dos comandos del paso 8: `sudo docker-compose build api` y luego, en un momento sin reportes de pozos, `sudo docker-compose up -d -V --no-deps api`.
+3. Si el despliegue había cambiado dependencias, volver a la imagen que se etiquetó en el paso 8 y recrear el contenedor en un momento sin reportes de pozos. No hace falta reconstruir:
+
+   ```sh
+   sudo docker tag wellproject-api:anterior wellproject-api:latest
+   sudo docker-compose up -d -V --force-recreate --no-deps api
+   ```
+
+   Si esa etiqueta no existe, se repiten los dos comandos del paso 8 sobre el código ya revertido.
 
 ### Aplicar cambios de entorno
 

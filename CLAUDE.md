@@ -1107,7 +1107,7 @@ npx sequelize-cli model:generate --name User --attributes name:string,email:stri
 
 1. La instancia no tiene llave de GitHub, así que los cambios se bajan por HTTPS (`git fetch https://github.com/Emiliax16/WellProject.git master`).
 2. La API corre con `node` y no recarga sola: después del merge hay que hacer `docker-compose restart -t 15 api` (sin `-t`, la versión 2.17 corta a los 10 s).
-3. Si cambia `package.json`, la imagen se reconstruye en dos pasos para elegir el momento del corte: primero `docker-compose build api`, que corre con la API arriba, y luego, en un momento sin reportes de pozos, `docker-compose up -d -V --no-deps api`, que recrea el contenedor y deja la API unos segundos sin responder. Nunca `down`, ni `up -d` sin `--no-deps`.
+3. Si cambia `package.json`, la imagen se reconstruye en dos pasos para elegir el momento del corte: primero `docker-compose build api`, que corre con la API arriba, y luego, en un momento sin reportes de pozos, `docker-compose up -d -V --force-recreate --no-deps api`, que recrea el contenedor y deja la API unos segundos sin responder. Nunca `down`, ni `up -d` sin `--no-deps`.
 4. Antes de migrar, hay que hacer `pg_dump`.
 
 **Variables de entorno**: ver la sección Configuración. Nunca se commitean.
