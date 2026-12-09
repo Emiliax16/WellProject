@@ -1,4 +1,4 @@
-ARG NODE_VERSION=21-alpine
+ARG NODE_VERSION=26-alpine
 ARG API_PORT=3000
 FROM node:${NODE_VERSION} as development
 
@@ -8,7 +8,10 @@ WORKDIR /usr/src/app
 
 COPY package*.json ./
 
-RUN npm install
+# `npm ci` y no `npm install`: instala exactamente las versiones de
+# package-lock.json y falla si el lockfile no coincide con package.json, igual
+# que el CI. `npm install` podía resolver otras versiones dentro de los rangos.
+RUN npm ci
 
 COPY . .
 
