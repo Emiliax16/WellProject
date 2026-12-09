@@ -343,17 +343,19 @@ Este cambio no deja la base con soporte, porque la rama 14 ya no recibe parches.
 
 Mientras el contenedor se recrea, la base no responde y la API devuelve error, así que un reporte que llegue en ese momento puede perderse si el dispositivo no reintenta. Por eso el corte se hace en una ventana sin reportes, elegida igual que en "Desplegar la API": revisando en los logs en qué minutos reportan los pozos y lejos de las 03:00 (reintento a la DGA) y de las 08:00 (alerta diaria).
 
-Las notas de versión de la 14.12 a la 14.25 piden pasos manuales en algunos casos: un script por el CVE-2024-4317 cuando hay estadísticas extendidas, REINDEX de índices que no son btree o de columnas `bpchar`, y recrear foreign keys de tablas particionadas.
+Las notas de versión de la 14.12 a la 14.25 piden pasos manuales en algunos casos: un script por el CVE-2024-4317 para las estadísticas extendidas, REINDEX de índices que no son btree, de índices btree sobre columnas `bpchar` y de índices de extensiones, recrear foreign keys de tablas particionadas y ajustar la configuración si hay replicación lógica.
 
-El esquema de la API no tiene nada de eso: solo índices btree, sin columnas `char(n)`, sin tablas particionadas, sin estadísticas extendidas y sin extensiones aparte de `plpgsql`. La consulta del primer paso lo confirma en producción.
+El esquema de la API no tiene nada de eso: solo índices btree, sin columnas `bpchar` ni `char(n)`, sin tablas particionadas, sin estadísticas extendidas, sin extensiones aparte de `plpgsql` y sin replicación lógica. La consulta del primer paso lo confirma en producción.
 
-Tampoco hace falta REINDEX por el cambio de Alpine 3.19 a 3.24. Las dos imágenes usan musl, que ordena el texto por código Unicode aunque la base use el locale `en_US.utf8`, y ese orden no cambia de musl 1.2.4 a 1.2.6. Una imagen basada en Debian (glibc), en cambio, ordena distinto: si el paso 2 de #112 la usa, habrá que reconstruir todos los índices de texto, como los únicos de correo, código de pozo y RUT de empresa.
+Tampoco hace falta REINDEX por el cambio de Alpine 3.19 a 3.24. Las dos imágenes usan musl, que ordena el texto por código Unicode aunque la base use el locale `en_US.utf8`, y ese orden no cambia de musl 1.2.4 a 1.2.6.
+
+Una imagen basada en Debian (glibc), o una versión futura de musl que implemente collation, ordena distinto. Si el paso 2 de #112 cambia de imagen con `pg_upgrade`, habrá que reconstruir todos los índices de texto, como los únicos de correo, código de pozo, RUT de empresa y el de código, fecha y hora de `"wellData"`. Con `pg_dump` y `pg_restore` los índices se reconstruyen solos.
 
 ### Antes del corte
 
 Estos pasos no cortan el servicio.
 
-1. Confirmar en una sesión de solo lectura que el esquema no tiene nada que las notas de versión pidan revisar. Debe responder `0|0|0|0|0`; si algún número no es 0, no se sigue hasta revisar la nota de versión que corresponda:
+1. Confirmar en una sesión de solo lectura que el esquema no tiene nada que las notas de versión pidan revisar. Debe responder `0|0|0|0|0|0`; si algún número no es 0, no se sigue hasta revisar la nota de versión que corresponda:
 
    ```sh
    sudo docker exec -e PGOPTIONS="-c default_transaction_read_only=on -c statement_timeout=30000" wellproject-db-1 \
@@ -362,7 +364,8 @@ Estos pasos no cortan el servicio.
        (SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public' AND data_type = 'character'),
        (SELECT count(*) FROM pg_partitioned_table),
        (SELECT count(*) FROM pg_statistic_ext),
-       (SELECT count(*) FROM pg_extension WHERE extname <> 'plpgsql')"
+       (SELECT count(*) FROM pg_extension WHERE extname <> 'plpgsql'),
+       (SELECT count(*) FROM pg_replication_slots) + (SELECT count(*) FROM pg_publication)"
    ```
 
 2. Respaldar la base y comprobar que el respaldo se puede leer, con el mismo comando del paso 5 de "Desplegar la API". Antes conviene revisar con `df -h /` que quede espacio para el respaldo y para la imagen nueva. Si el respaldo falla, no se sigue:
@@ -438,11 +441,11 @@ Estos pasos no cortan el servicio.
 
 10. Confirmar que la API volvió a conectarse a la base. No hace falta reiniciarla: Sequelize descarta las conexiones cortadas y abre otras, así que la primera consulta después del corte puede fallar y las siguientes responden:
 
-   ```sh
-   curl -s -o /dev/null -w "%{http_code}\n" https://promedicionbackend.com/health    # 200
-   ```
+    ```sh
+    curl -s -o /dev/null -w "%{http_code}\n" https://promedicionbackend.com/health    # 200
+    ```
 
-   Solo si `/health` sigue respondiendo 503 después de un minuto, se reinicia la API con `sudo docker-compose restart -t 15 api` y se vuelve a comprobar.
+    Solo si `/health` sigue respondiendo 503 después de un minuto, se reinicia la API con `sudo docker-compose restart -t 15 api` y se vuelve a comprobar.
 
 11. Esperar al siguiente reporte de cada pozo activo, confirmar que aparece una línea `[dga]` en el log de la API y que el reporte quedó guardado, con la consulta de último reporte por pozo de "Consultas a la base". Luego, registrar el commit nuevo con `echo "despues=$(git rev-parse HEAD)" >> ~/deploys.log`.
 
