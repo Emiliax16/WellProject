@@ -166,11 +166,23 @@ La instancia no tiene una llave registrada en GitHub, por lo que `git pull origi
    sudo docker exec api npx sequelize-cli@6.6.5 db:migrate
    ```
 
-8. **Solo si cambiaron `package.json`, `package-lock.json`, `docker-compose.yml` o `development.Dockerfile`:** reconstruir la imagen y recrear el contenedor con un volumen de `node_modules` nuevo (`-V`). De lo contrario, el contenedor sigue usando las dependencias antiguas. El build corre mientras la versión anterior sigue atendiendo, y la recreación ya arranca el código nuevo, así que en este caso se salta el paso 9:
+8. **Solo si cambiaron `package.json`, `package-lock.json`, `docker-compose.yml` o `development.Dockerfile`:** reconstruir la imagen y recrear el contenedor con un volumen de `node_modules` nuevo (`-V`). De lo contrario, el contenedor sigue usando las dependencias antiguas. Se hace en dos etapas para elegir el momento del corte.
+
+   Antes de construir, revisar que haya espacio en disco y etiquetar la imagen actual como `wellproject-api:anterior`, para poder volver atrás sin reconstruir. Si el paso 8 se repite en el mismo despliegue, no se vuelve a etiquetar, porque la etiqueta quedaría en la imagen nueva. Luego construir la imagen nueva, mientras la versión anterior sigue atendiendo:
 
    ```sh
-   sudo docker-compose up -d --build -V --no-deps api
+   df -h /
+   sudo docker tag $(sudo docker inspect --type container --format '{{.Image}}' api) wellproject-api:anterior
+   sudo docker-compose build api
    ```
+
+   El comando siguiente recrea el contenedor, y durante unos segundos la API no responde. Se ejecuta en un momento sin reportes de pozos, elegido como se indica al inicio de esta sección. `--force-recreate` asegura que el contenedor se recree aunque docker-compose no detecte el cambio de imagen. El contenedor nuevo ya arranca con el código nuevo, así que en este caso se salta el paso 9:
+
+   ```sh
+   sudo docker-compose up -d -V --force-recreate --no-deps api
+   ```
+
+   No se usa `up -d --build`, porque recrea el contenedor apenas termina el build, en un momento que no se elige y que puede coincidir con el reporte de un pozo. Como en el resto de la guía, nunca se usa `docker-compose down` ni `up -d` sin `--no-deps`.
 
 9. Reiniciar la API para que cargue el código nuevo. `-t 15` le da a las peticiones en curso el margen completo:
 
@@ -207,7 +219,16 @@ Para volver atrás se mueve el repositorio al commit anotado en `~/deploys.log`.
    git reset --keep <commit-anterior>
    ```
 
-3. Si el despliegue había cambiado dependencias, volver a ejecutar `sudo docker-compose up -d --build -V --no-deps api`.
+3. Si el despliegue había cambiado dependencias, volver a la imagen que se etiquetó en el paso 8 y recrear el contenedor en un momento sin reportes de pozos. No hace falta reconstruir:
+
+   ```sh
+   sudo docker tag wellproject-api:anterior wellproject-api:latest
+   sudo docker-compose up -d -V --force-recreate --no-deps api
+   ```
+
+   Si esa etiqueta no existe, se ejecutan `sudo docker-compose build api` y luego `sudo docker-compose up -d -V --force-recreate --no-deps api` sobre el código ya revertido.
+
+   Si el despliegue no había cambiado dependencias, basta con reiniciar la API para que cargue el código anterior: `sudo docker-compose restart -t 15 api`.
 
 ### Aplicar cambios de entorno
 
@@ -356,4 +377,4 @@ Los siguientes puntos están registrados como issues o pendientes y explican com
 - La rotación de logs (5 archivos de 20 MB por contenedor) solo aplica a los contenedores recreados después de noviembre de 2026. Conviene revisar el tamaño con `sudo du -sh /var/lib/docker/containers`.
 - Sequelize ya no imprime cada consulta SQL. Para diagnosticar se puede activar con `DB_LOGGING=true` en `API/.env` y reiniciar la API.
 - Producción corre con `NODE_ENV=development`, y `config/config.js` solo define `development` y `test`. Cambiar `NODE_ENV` a `production` sin agregar antes esa configuración deja a la API sin conexión a la base.
-- `docker-compose up -d --build -V` deja un volumen anónimo huérfano en cada ejecución. Se pueden listar con `sudo docker volume ls -f dangling=true`. No se debe usar `docker volume prune` si el contenedor de la base no existe, por ejemplo después de un `down`, porque en ese momento ningún contenedor referencia su volumen y según la versión de Docker podría borrarse junto con los datos.
+- `docker-compose up -d -V` deja un volumen anónimo huérfano en cada ejecución. Se pueden listar con `sudo docker volume ls -f dangling=true`. No se debe usar `docker volume prune` si el contenedor de la base no existe, por ejemplo después de un `down`, porque en ese momento ningún contenedor referencia su volumen y según la versión de Docker podría borrarse junto con los datos.

@@ -398,13 +398,17 @@ role (1) ──────< user (N)
 
 ## API Endpoints
 
+Todas las rutas se registran en la raíz, sin prefijo (`src/app.js`). En cada ruta, **Auth** indica los roles que acepta `authMiddleware`, que exige el header `Authorization: Bearer <token>`, y **Permisos**, las restricciones que aplica después el controlador, en general con `src/utils/check-permissions.js`. Admin no tiene restricciones de pertenencia.
+
+Las rutas paginadas reciben `page`, que parte en 0, y `size`, que por defecto es 25 (`src/utils/query-params.util.js`).
+
 ### Autenticación y Usuarios
 
 **POST** `/users/login`
 - **Descripción**: Autenticación de usuario
 - **Body**: `{ email, password }`
 - **Response**: `{ user, token }` (JWT con expiración 24h)
-- **Errores**: 401 "Correo o contraseña incorrectos." tanto si el correo no existe como si la contraseña falla (mismo tiempo de respuesta); 429 tras 5 intentos fallidos de la misma cuenta en 15 minutos
+- **Errores**: 401 "Correo o contraseña incorrectos." tanto si el correo no existe como si la contraseña falla (mismo tiempo de respuesta); 429 tras 5 intentos fallidos de la misma cuenta en 15 minutos; 401 si la cuenta está desactivada
 - **Roles**: Público
 
 **POST** `/users/register`
@@ -423,12 +427,13 @@ role (1) ──────< user (N)
   }
   ```
 - **Response**: `{ user, token }`
+- **Permisos**: Company solo crea clientes, que quedan en su empresa aunque el body no traiga `companyId`. Distributor crea empresas y clientes, y si indica `distributorId` o `companyId`, deben ser su distribuidora o una de sus empresas. Solo Admin crea admins y distribuidoras.
 - **Nota**: Crea automáticamente registros asociados (person, client, company, o distributor) según el rol
 
 **GET** `/users`
 - **Descripción**: Obtener todos los usuarios (sin contraseñas)
+- **Auth**: Requerido (Admin)
 - **Response**: Array de users
-- **Roles**: Público (pendiente protección)
 
 **GET** `/users/data`
 - **Descripción**: Obtener datos del usuario autenticado
@@ -439,8 +444,8 @@ role (1) ──────< user (N)
 **GET** `/users/data/:id`
 - **Descripción**: Obtener datos de usuario por ID de cliente
 - **Auth**: Requerido (All roles)
-- **Response**: User con person y role
-- **Permisos**: Verifica permisos según rol del solicitante
+- **Response**: User con person, y el tipo de rol en `role`
+- **Permisos**: Normal, solo su propio cliente; Company, solo los clientes de su empresa; Distributor, solo los clientes de sus empresas
 
 **GET** `/users/role/:id`
 - **Descripción**: Obtener rol de un usuario
@@ -455,89 +460,115 @@ role (1) ──────< user (N)
 ### Clientes
 
 **GET** `/clients`
-- **Descripción**: Obtener todos los clientes
-- **Auth**: Requerido (Admin, Company)
-- **Response**: Array de clientes con usuario y persona
-
-**GET** `/clients/:id`
-- **Descripción**: Obtener detalles de un cliente
-- **Auth**: Requerido (Admin, Company, Distributor, Normal - propio)
-- **Response**: Cliente con wells, user, person, company
+- **Descripción**: Obtener los clientes que quien consulta puede ver
+- **Auth**: Requerido (Admin, Company, Normal)
+- **Response**: Array de clientes con usuario (sin contraseña) y persona
+- **Permisos**: Admin recibe todos; Company, solo los de su empresa; Normal, solo su propio cliente. Una cuenta Company sin empresa asociada recibe un array vacío
 
 **GET** `/clients/:id/wells`
 - **Descripción**: Obtener pozos de un cliente (paginado)
 - **Auth**: Requerido (Admin, Company, Normal)
+- **Permisos**: Company, solo los clientes de su empresa; Normal, solo su propio cliente
 - **Query Params**: `page`, `size`
-- **Response**: `{ wells: [], pagination: { totalItems, totalPages, currentPage } }`
+- **Response**: `{ count, rows }`, con la contraseña DGA de cada pozo reemplazada por `********` cuando existe
 
 **GET** `/clients/:id/wells/:code`
 - **Descripción**: Obtener detalles de un pozo específico
 - **Auth**: Requerido (Admin, Company, Normal)
-- **Response**: Well object
+- **Permisos**: Company, solo los clientes de su empresa; Normal, solo su propio cliente
+- **Response**: Well object, con la contraseña DGA enmascarada igual que en el listado
 
-**GET** `/clients/:clientId/wells/:code/reports`
-- **Descripción**: Obtener reportes de un pozo (paginado, filtrable por mes/año)
-- **Auth**: Requerido (Admin, Company, Distributor, Normal)
-- **Query Params**: `page`, `size`, `month` (1-12), `year` (YYYY)
-- **Response**:
-  ```javascript
-  {
-    wellData: [],
-    pagination: { totalItems, totalPages, currentPage },
-    well: { code, name, location }
-  }
-  ```
+**GET** `/clients/:id/wells/:code/data`
+- **Descripción**: Obtener reportes de un pozo (paginado, filtrable por mes/año), del más reciente al más antiguo
+- **Auth**: Requerido (Admin, Company, Normal)
+- **Permisos**: Company, solo los clientes de su empresa; Normal, solo su propio cliente
+- **Query Params**: `page`, `size`, `month` (1-12), `year` (YYYY, desde 2023 hasta el año en curso). Si falta `month` o `year`, usa el mes en curso; con valores fuera de rango responde 400
+- **Response**: `{ count, rows }`
 
 **POST** `/clients/:id/wells/create`
-- **Descripción**: Crear o actualizar un pozo
+- **Descripción**: Crear un pozo para el cliente
 - **Auth**: Requerido (Admin, Company, Normal)
-- **Body**: `{ name, location, code, rutEmpresa?, rutUsuario?, password? }`
-- **Response**: Well object
-- **Nota**: Si `code` existe, actualiza; si no, crea
+- **Permisos**: Company, solo los clientes de su empresa; Normal, solo su propio cliente
+- **Body**: `{ name, location, code, isActived?, rutEmpresa?, rutUsuario?, password? }`. Los demás campos se ignoran, y el cliente es el de la ruta
+- **Response**: Well object sin credenciales DGA; 400 si `code` ya existe
+- **Nota**: No actualiza pozos existentes. La creación queda en el registro de actividad
 
-**PUT** `/clients/:clientId`
-- **Descripción**: Actualizar o crear cliente
-- **Auth**: Requerido (Admin, Company)
-- **Body**: Datos de user, person, client
-- **Response**: `{ client, user, person, role }`
-
-**DELETE** `/clients/:clientId`
-- **Descripción**: Eliminar cliente (y sus pozos en cascada)
-- **Auth**: Requerido (Admin, Company)
-- **Response**: Mensaje de confirmación
-
-**DELETE** `/clients/:clientId/wells/:code`
-- **Descripción**: Eliminar un pozo
+**POST** `/clients/:id/wells/:code/add`
+- **Descripción**: Agregar a mano un reporte a un pozo del cliente
 - **Auth**: Requerido (Admin, Company, Normal)
-- **Response**: Mensaje de confirmación
+- **Permisos**: Company, solo los clientes de su empresa; Normal, solo su propio cliente
+- **Body**: `{ code, date, hour, totalizador, caudal, nivel_freatico, realDate? }`. El validador exige `code`, pero el reporte toma el código del pozo de la ruta; `sent` y `sentDate` se ignoran
+- **Response**: WellData object
+- **Nota**: Si el pozo está activo, el hook `afterCreate` envía el reporte a la DGA
+
+**PUT** `/clients/:id/edit`
+- **Descripción**: Editar los datos de usuario y persona de un cliente
+- **Auth**: Requerido (Admin, Company)
+- **Permisos**: Company, solo los clientes de su empresa. Solo Admin puede cambiar `roleId`
+- **Body**: `{ name?, email?, encrypted_password?, roleId?, isActived?, fullName?, personalEmail?, phoneNumber?, location? }`. Responde 400 si trae `id`, `userId`, `createdAt` o `updatedAt`
+- **Response**: `{ message }`
+
+**DELETE** `/clients/:id/delete`
+- **Descripción**: Eliminar un cliente. Borra su usuario, y la base elimina en cascada el cliente, su persona, sus pozos y los reportes de esos pozos
+- **Auth**: Requerido (Admin, Company)
+- **Permisos**: Company, solo los clientes de su empresa
+- **Response**: `{ message }`
+
+**PUT** `/clients/:id/wells/:code/edit`
+- **Descripción**: Editar un pozo del cliente
+- **Auth**: Requerido (Admin, Company, Normal)
+- **Permisos**: Company, solo los clientes de su empresa; Normal, solo su propio cliente
+- **Body**: `{ name?, location?, code?, isActived?, rutEmpresa?, rutUsuario?, password? }`. Responde 400 si trae `id`, `createdAt` o `updatedAt`, e ignora los demás campos. Una credencial DGA vacía, o la contraseña igual a `********`, no reemplaza la guardada
+- **Response**: `{ message }`; 400 si se cambia `code` y el pozo tiene reportes
+- **Nota**: Un cambio de `isActived` actualiza `editStatusDate` (hook del modelo) y queda en el registro de actividad
+
+**DELETE** `/clients/:id/wells/:code/delete`
+- **Descripción**: Eliminar un pozo del cliente
+- **Auth**: Requerido (Admin, Company, Normal)
+- **Permisos**: Company, solo los clientes de su empresa; Normal, solo su propio cliente
+- **Response**: `{ message }`; 400 si el pozo tiene reportes asociados
 
 ### Empresas
 
 **GET** `/companies`
-- **Descripción**: Obtener todas las empresas
-- **Auth**: Requerido (Admin, Distributor)
-- **Response**: Array de empresas con user
+- **Descripción**: Obtener las empresas que quien consulta puede ver
+- **Auth**: Requerido (Admin, Company, Distributor)
+- **Response**: Array de empresas con user (sin contraseña)
+- **Permisos**: Admin recibe todas; Distributor, solo sus empresas; Company, solo la propia
 
 **GET** `/companies/:id`
 - **Descripción**: Obtener detalles de una empresa
-- **Auth**: Requerido (Admin, Distributor, Company - propia)
-- **Response**: Company con user y clients
+- **Auth**: Requerido (Admin, Company, Distributor)
+- **Permisos**: Company, solo la propia; Distributor, solo sus empresas
+- **Response**: Company con user (sin contraseña)
 
 **GET** `/companies/:id/clients`
 - **Descripción**: Obtener clientes de una empresa
-- **Auth**: Requerido (Admin, Distributor, Company)
+- **Auth**: Requerido (Admin, Company)
+- **Permisos**: Company, solo la propia
 - **Response**: Array de clients con user y person
 
-**POST** `/companies/:companyId?`
-- **Descripción**: Crear o actualizar empresa
-- **Auth**: Requerido (Admin, Distributor)
-- **Body**: Datos de user y company
-- **Response**: `{ company, user, role }`
+**PUT** `/companies/:id/edit`
+- **Descripción**: Editar los datos de usuario y empresa
+- **Auth**: Requerido (Admin, Company, Distributor)
+- **Permisos**: Company, solo la propia; Distributor, solo sus empresas. Solo Admin puede cambiar `roleId` y `distributorId`; si otro rol envía `distributorId`, se ignora
+- **Body**: `{ name?, email?, encrypted_password?, roleId?, isActived?, companyLogo?, companyRut?, phoneNumber?, recoveryEmail?, location?, distributorId? }`
+- **Response**: `{ message }`
 
-**DELETE** `/companies/:companyId`
-- **Descripción**: Eliminar empresa (y sus clientes en cascada)
+**POST** `/companies/:id/clients/:clientId`
+- **Descripción**: Asignar un cliente a la empresa
 - **Auth**: Requerido (Admin)
-- **Response**: Mensaje de confirmación
+- **Response**: `{ message }`
+
+**DELETE** `/companies/:id/clients/:clientId`
+- **Descripción**: Quitar un cliente de la empresa, que queda sin empresa
+- **Auth**: Requerido (Admin)
+- **Response**: `{ message }`; 400 si el cliente no pertenece a esa empresa
+
+**DELETE** `/companies/:id/delete`
+- **Descripción**: Eliminar una empresa y su usuario. La base elimina en cascada sus clientes, con sus pozos y reportes; los usuarios de esos clientes se conservan
+- **Auth**: Requerido (Admin)
+- **Response**: `{ message }`
 
 ### Distribuidoras
 
@@ -548,24 +579,36 @@ role (1) ──────< user (N)
 
 **GET** `/distributors/:id`
 - **Descripción**: Obtener detalles de una distribuidora
-- **Auth**: Requerido (Admin, Distributor - propia)
-- **Response**: Distributor con user y companies
+- **Auth**: Requerido (Admin, Distributor)
+- **Permisos**: Distributor, solo la propia
+- **Response**: Distributor con user (sin contraseña)
 
 **GET** `/distributors/:id/companies`
 - **Descripción**: Obtener empresas de una distribuidora
 - **Auth**: Requerido (Admin, Distributor)
+- **Permisos**: Distributor, solo la propia
 - **Response**: Array de companies con user
 
-**POST** `/distributors/:distributorId?`
-- **Descripción**: Crear o actualizar distribuidora
+**PUT** `/distributors/:id/edit`
+- **Descripción**: Editar los datos de usuario y distribuidora
 - **Auth**: Requerido (Admin)
-- **Body**: Datos de user y distributor
-- **Response**: `{ distributor, user, role }`
+- **Body**: `{ name?, email?, encrypted_password?, roleId?, isActived?, distributorLogo?, distributorRut?, phoneNumber?, recoveryEmail?, location? }`
+- **Response**: `{ message }`
 
-**DELETE** `/distributors/:distributorId`
-- **Descripción**: Eliminar distribuidora (y sus empresas en cascada)
+**POST** `/distributors/:id/companies/:companyId`
+- **Descripción**: Asignar una empresa a la distribuidora
 - **Auth**: Requerido (Admin)
-- **Response**: Mensaje de confirmación
+- **Response**: `{ message }`
+
+**DELETE** `/distributors/:id/companies/:companyId`
+- **Descripción**: Quitar una empresa de la distribuidora, que queda sin distribuidora
+- **Auth**: Requerido (Admin)
+- **Response**: `{ message }`; 400 si la empresa no pertenece a esa distribuidora
+
+**DELETE** `/distributors/:id/delete`
+- **Descripción**: Eliminar una distribuidora y su usuario. Sus empresas se conservan, sin distribuidora
+- **Auth**: Requerido (Admin)
+- **Response**: `{ message }`
 
 ### Pozos
 
@@ -575,44 +618,55 @@ role (1) ──────< user (N)
 - **Auth**: Requerido (Admin). Lo usan solo consultas manuales de soporte; el portal no lo llama.
 
 **GET** `/well/:id`
-- **Descripción**: Obtener wellData de un pozo específico
-- **Auth**: Requerido (Admin, Company, Normal). No verifica que el pozo pertenezca a quien consulta y carga todos sus reportes sin paginar.
-- **Response**: Array de wellData
+- **Descripción**: Obtener los reportes (wellData) de un pozo, buscado por su `id`
+- **Auth**: Requerido (Admin, Company, Normal)
+- **Permisos**: Company, solo los pozos de sus clientes; Normal, solo los propios
+- **Response**: Array de wellData con todos los reportes del pozo, sin paginar; 404 si el pozo no existe
 
 **POST** `/well`
-- **Descripción**: Crear un pozo (alias de `/clients/:id/wells/create`)
+- **Descripción**: Crear un pozo para el cliente indicado en `clientId`
 - **Auth**: Requerido (Admin, Company, Normal)
-- **Body**: `{ clientId, name, location, code, rutEmpresa?, rutUsuario?, password? }`
-- **Response**: Well object
+- **Permisos**: Company, solo los clientes de su empresa; Normal, solo su propio cliente
+- **Body**: `{ clientId, name, location, code, isActived?, rutEmpresa?, rutUsuario?, password? }`. `clientId` debe ser un entero positivo; si no, responde 400
+- **Response**: `{ created }`, con el pozo sin credenciales DGA
 
 **PUT** `/wells/:id/active`
-- **Descripción**: Activar o desactivar un pozo
+- **Descripción**: Activar o desactivar un pozo. Invierte el valor actual de `isActived`, sin leer el body
 - **Auth**: Requerido (Admin, Company, Normal)
-- **Body**: `{ isActived: boolean }`
-- **Response**: Well object actualizado
-- **Nota**: Actualiza `editStatusDate` automáticamente
+- **Permisos**: Company, solo los pozos de sus clientes; Normal, solo los propios
+- **Response**: Well object actualizado, sin credenciales DGA
+- **Nota**: El modelo actualiza `editStatusDate` automáticamente, y el cambio queda en el registro de actividad
 
 ### Datos de Pozos (WellData)
 
 **POST** `/wellData`
 - **Descripción**: Crear un reporte de telemetría
 - **Body**: `{ code, date, hour, totalizador, caudal, nivel_freatico }`
-- **Response**: WellData object
+- **Response**: WellData object; 400 si ya existe un reporte de ese pozo para esa fecha y hora
 - **Roles**: Público (usado por dispositivos IoT)
-- **Nota**: Si el pozo está activo, envía automáticamente a DGA (hook `afterCreate`)
+- **Nota**: Si el pozo está activo, envía automáticamente a DGA (hook `afterCreate`). Acepta coma decimal en `caudal` y `nivel_freatico`, y calcula `realDate` a partir de `date` (`DD/MM/YYYY` o `YYYY-MM-DD`)
 
 **POST** `/massImportWellData`
 - **Descripción**: Importar múltiples reportes en bulk
-- **Body**: Array de wellData objects
-- **Response**: Reportes creados
+- **Body**: Array de reportes, cada uno con los mismos campos que `POST /wellData`
+- **Response**: `{ message, errors }`, donde `errors` lista los reportes descartados; 400 si no se creó ninguno
 - **Roles**: Público
+- **Nota**: Usa `bulkCreate`, que no ejecuta el hook `afterCreate`, así que no envía los reportes a la DGA al crearlos
 
 **POST** `/repostAllReportsToDGA`
-- **Descripción**: Reenviar todos los reportes seleccionados a DGA
-- **Body**: `{ reports: [{ reportId }] }`
-- **Response**: Resultado del envío
+- **Descripción**: Reenviar a la DGA los reportes seleccionados
+- **Body**: `{ reportIds: [] }`
+- **Response**: `{ message }` cuando termina de intentar todos los envíos; 400 si falta `reportIds` o viene vacío; 404 si no encuentra ninguno
 - **Auth**: Requerido (Admin, Company, Normal). Lo usa el portal.
-- **Nota**: Extrae IDs de reportes, los busca en DB y llama directamente al servicio de envío (`processAndPostData`)
+- **Permisos**: Todos los reportes deben ser de clientes sobre los que quien llama tiene permiso; si alguno no lo es, rechaza la petición completa
+- **Nota**: Busca los reportes en la base y llama directamente al servicio de envío (`processAndPostData`)
+
+**DELETE** `/wellData/bulk`
+- **Descripción**: Eliminar varios reportes
+- **Body**: `{ reportIds: [] }`
+- **Response**: `{ message, deletedCount }`; 400 si `reportIds` no es un array con elementos; 404 si no encuentra ninguno
+- **Auth**: Requerido (Admin, Company, Normal)
+- **Permisos**: Los mismos de `/repostAllReportsToDGA`: si algún reporte es de un cliente sobre el que quien llama no tiene permiso, no borra ninguno
 
 ### Contacto
 
@@ -621,6 +675,44 @@ role (1) ──────< user (N)
 - **Body**: `{ name, email, message }` (texto; nombre hasta 100, correo válido hasta 254, mensaje hasta 5000 caracteres)
 - **Response**: `{ success: true, message }`; 400 si un campo no es válido, 429 si se superan 10 envíos por hora en total, 500 sin detalles si falla el envío
 - **Roles**: Público. Despacha desde la misma cuenta de Gmail que las alertas de pozos.
+
+### Estadísticas y Actividad
+
+**GET** `/stats/global`
+- **Descripción**: Totales para el panel de admin: usuarios activos con rol de cliente, empresa y distribuidora, y pozos activos
+- **Auth**: Requerido (Admin)
+- **Response**: `{ clients, companies, distributors, wells }`, cada uno con `{ total, trend }`, donde `trend` cuenta los creados desde el inicio del mes
+
+**GET** `/activity-logs`
+- **Descripción**: Registro de actividad (altas de clientes, empresas, distribuidoras y pozos, y activación o desactivación de pozos), del más reciente al más antiguo
+- **Auth**: Requerido (Admin)
+- **Query Params**: `page`, `size`
+- **Response**: `{ data, total, page, size }`
+
+### Monitoreo
+
+**GET** `/monitoring/wells-status`
+- **Descripción**: Estado de comunicación de los pozos activos según su último reporte: verde hasta 60 minutos sin reportar, amarillo hasta 6 horas, y rojo pasadas las 6 horas o si no tiene reportes
+- **Auth**: Requerido (Admin)
+- **Response**: `{ summary, wells, alert, thresholds, generatedAt }`, con los pozos en rojo primero
+
+**POST** `/monitoring/send-alert-email`
+- **Descripción**: Enviar a pedido el correo de alerta con todos los pozos en rojo. A diferencia del chequeo diario, no revisa la entrega a la DGA
+- **Auth**: Requerido (Admin)
+- **Response**: `{ sent, criticalCount, newCount }`, más `message` cuando no hay pozos en rojo y no se envía correo
+
+### Salud y Otras Rutas
+
+**GET** `/health`
+- **Descripción**: Indicar si la API está viva y la base responde. La usan el healthcheck de docker-compose y, si se configura, un monitor externo
+- **Response**: 200 `{ "status": "ok" }` o 503 `{ "status": "error" }`, sin otros detalles
+- **Roles**: Público. Se registra antes del logger de peticiones, para no llenar el log con el healthcheck
+
+**GET** `/placeholder`
+- **Descripción**: Ruta de ejemplo que responde `{ data: 'This is a placeholder' }`
+- **Roles**: Público
+
+Cualquier otra ruta responde 404 con `{ error: 'Ruta no encontrada.' }`.
 
 ## Autenticación y Autorización
 
@@ -1015,7 +1107,9 @@ npx sequelize-cli model:generate --name User --attributes name:string,email:stri
 
 1. La instancia no tiene llave de GitHub, así que los cambios se bajan por HTTPS (`git fetch https://github.com/Emiliax16/WellProject.git master`).
 2. La API corre con `node` y no recarga sola: después del merge hay que hacer `docker-compose restart -t 15 api` (sin `-t`, la versión 2.17 corta a los 10 s).
-3. Si cambia `package.json`, hay que reconstruir con `up -d --build -V --no-deps api`.
+3. Si cambia `package.json`, la imagen se reconstruye en dos etapas para elegir el momento del corte (paso 8 de `API/documentations/amazon-instance.md`): primero se etiqueta la imagen actual como `wellproject-api:anterior`, para volver atrás sin reconstruir, y se ejecuta `docker-compose build api`, que corre con la API arriba.
+
+   Luego, en un momento sin reportes de pozos, `docker-compose up -d -V --force-recreate --no-deps api` recrea el contenedor y deja la API unos segundos sin responder. Nunca `down`, ni `up -d` sin `--no-deps`.
 4. Antes de migrar, hay que hacer `pg_dump`.
 
 **Variables de entorno**: ver la sección Configuración. Nunca se commitean.
