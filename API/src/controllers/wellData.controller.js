@@ -6,6 +6,7 @@ const Client = db.client;
 
 const processAndPostData = require("../services/wellData/handleSendData.service");
 const ErrorHandler = require("../utils/error.util");
+const soloCampos = require("../utils/only-fields.util");
 const checkPermissionsForClientResources = require("../utils/check-permissions");
 const { bulkCreateWellDataIsNotArray, unauthorized } = require("../utils/errorcodes.util");
 
@@ -76,15 +77,20 @@ const parseDateString = (dateStr) => {
   return null;
 };
 
+// Lo que la ingesta guarda de cada reporte: la medición que envía el
+// datalogger. `realDate` se calcula desde `date`, y el resto de las columnas
+// las fija el servidor. Cualquier otro campo del cuerpo se ignora.
+const CAMPOS_DE_INGESTA = ['code', 'date', 'hour', 'totalizador', 'caudal', 'nivel_freatico'];
+
 /**
- * Normaliza los campos numéricos de un reporte (caudal y nivel_freatico)
- * y rellena automáticamente el campo realDate desde date
+ * Se queda con los campos de la medición, normaliza los numéricos (caudal y
+ * nivel_freatico) y rellena automáticamente el campo realDate desde date
  * @param {Object} reportData - Datos del reporte
  * @returns {Object} Reporte con valores normalizados
  */
 const normalizeReportNumericFields = (reportData) => {
   return {
-    ...reportData,
+    ...soloCampos(reportData, CAMPOS_DE_INGESTA),
     caudal: normalizeDecimalValue(reportData.caudal),
     nivel_freatico: normalizeDecimalValue(reportData.nivel_freatico),
     realDate: parseDateString(reportData.date)
