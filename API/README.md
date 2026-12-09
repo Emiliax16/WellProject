@@ -69,7 +69,7 @@ DB_NAME=wellproject_dev DB_USERNAME=$USER DB_HOST=localhost DB_PORT=5432 npm run
 **El CI corre `npm test` en cada PR que toque `API/`.** Está en
 `.github/workflows/ci.yml` y no necesita ni Postgres ni secretos, justamente
 porque la suite que corre no depende de ninguno de los dos. Un segundo job
-levanta un Postgres 14.11 desechable, la misma versión de producción, y corre
+levanta un Postgres 14.25 desechable, la misma versión de producción, y corre
 `npm run test:db`.
 
 ## Endpoints sin autenticación
