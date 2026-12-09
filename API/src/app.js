@@ -18,6 +18,10 @@ const healthRoute = require('./routes/health.route');
 // App initialization
 const app = express();
 
+// Sin `X-Powered-By: Express` en las respuestas: no le sirve a ningún cliente
+// de la API y anuncia con qué está hecha.
+app.disable('x-powered-by');
+
 // Va antes del logger de peticiones: el healthcheck de Docker la llama cada
 // minuto y llenaría el log de líneas iguales.
 app.use(healthRoute);
