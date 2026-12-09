@@ -29,10 +29,12 @@ router.get('/clients', authMiddleware(...AdminAndCompanyAndNormal), getAllClient
 router.get('/clients/:id/wells', authMiddleware(...AdminAndCompanyAndNormal), getClientWells);
 router.get('/clients/:id/wells/:code', authMiddleware(...AdminAndCompanyAndNormal), getOneWell);
 router.get('/clients/:id/wells/:code/data', authMiddleware(...AdminAndCompanyAndNormal), getWellData);
-router.put('/clients/:id/edit', authMiddleware(...AdminAndCompanyAndNormal), checkTroll(), validateParams(editDataOfClient), editClient);
+// Editar o borrar la cuenta de un cliente lo hacen su empresa o un admin, como
+// en el portal. El cliente sigue gestionando sus pozos con las demás rutas.
+router.put('/clients/:id/edit', authMiddleware(...AdminAndCompany), checkTroll(), validateParams(editDataOfClient), editClient);
 router.post('/clients/:id/wells/create', authMiddleware(...AdminAndCompanyAndNormal), validateParams(createWell), createClientWell);
 router.post('/clients/:id/wells/:code/add', authMiddleware(...AdminAndCompanyAndNormal), validateParams(addDataToWell), addDataToClientWell);
-router.delete('/clients/:id/delete', authMiddleware(...AdminAndCompanyAndNormal), deleteClient);
+router.delete('/clients/:id/delete', authMiddleware(...AdminAndCompany), deleteClient);
 router.delete('/clients/:id/wells/:code/delete', authMiddleware(...AdminAndCompanyAndNormal), deleteClientWell);
 router.put('/clients/:id/wells/:code/edit', authMiddleware(...AdminAndCompanyAndNormal), validateParams(editDataOfWell), editClientWell);
 
