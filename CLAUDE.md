@@ -648,7 +648,7 @@ Las rutas paginadas reciben `page`, que parte en 0, y `size`, que por defecto es
 
 **POST** `/massImportWellData`
 - **Descripción**: Importar múltiples reportes en bulk
-- **Body**: Array de wellData objects
+- **Body**: Array de reportes, cada uno con los mismos campos que `POST /wellData`
 - **Response**: `{ message, errors }`, donde `errors` lista los reportes descartados por pozo inexistente o por fecha y hora repetidas; 400 si no se creó ninguno
 - **Roles**: Público
 - **Nota**: Usa `bulkCreate`, que no ejecuta el hook `afterCreate`, así que no envía los reportes a la DGA al crearlos
