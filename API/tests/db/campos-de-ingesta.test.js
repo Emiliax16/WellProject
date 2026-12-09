@@ -2,8 +2,7 @@
 //
 // Comprueba contra Postgres lo que `tests/controllers/campos-de-ingesta.test.js`
 // comprueba con los modelos mockeados: cada reporte de la ingesta queda con los
-// valores que fija el servidor en `id`, `sent`, `sentDate`, `createdAt` y
-// `updatedAt`, y los ids salen de la secuencia en orden.
+// valores que fija el servidor.
 //
 // El pozo está inactivo, así que el hook `afterCreate` no intenta enviar nada.
 
@@ -87,7 +86,7 @@ describe('ingesta pública contra la base', () => {
     expect(reporte.updatedAt.getTime()).toBeGreaterThanOrEqual(inicio);
   };
 
-  test('POST /wellData: guardar el reporte con los valores del servidor y el siguiente sin chocar', async () => {
+  test('POST /wellData: guardar el reporte con los valores que fija el servidor', async () => {
     await llamar(createWellData, { ...medicion('14:00:00'), ...CAMPOS_AJENOS, id: 2 });
     await llamar(createWellData, medicion('15:00:00'));
     await llamar(createWellData, medicion('16:00:00'));
@@ -97,7 +96,7 @@ describe('ingesta pública contra la base', () => {
     reportes.forEach(comprobarValoresDelServidor);
   });
 
-  test('POST /massImportWellData: guardar el lote con los valores del servidor y el siguiente sin chocar', async () => {
+  test('POST /massImportWellData: guardar el lote con los valores que fija el servidor', async () => {
     await llamar(bulkCreateWellData, [
       { ...medicion('14:00:00'), ...CAMPOS_AJENOS, id: 3 },
       { ...medicion('15:00:00'), ...CAMPOS_AJENOS, id: 4 },
