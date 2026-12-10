@@ -13,7 +13,7 @@ Hasta noviembre de 2026 existía además el SENDER, un servicio en Ruby on Rails
 ### Core
 - **Node.js** 21 (Alpine en Docker)
 - **Express.js** 4.19.2 - Framework web
-- **PostgreSQL** 14.11 - Base de datos
+- **PostgreSQL** 14.25 - Base de datos
 - **Sequelize** 6.37.3 - ORM
 
 ### Autenticación & Seguridad
@@ -979,7 +979,7 @@ module.exports = {
    - Logs con rotación: 5 archivos de 20 MB
 
 2. **db** (PostgreSQL)
-   - Imagen: `postgres:14.11-alpine3.19`
+   - Imagen: `postgres:14.25-alpine3.24`
    - Puerto: 5432
    - Volumen persistente: `postgres_data`
    - Env vars: `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`
@@ -1095,7 +1095,7 @@ npx sequelize-cli model:generate --name User --attributes name:string,email:stri
 
 **Faker**: `@faker-js/faker` para generar datos de prueba
 
-**Estado actual**: `npm test` cubre controladores, middlewares y utilidades con los modelos mockeados, sin base de datos ni red, y corre en el CI de cada PR que cambia `API/`. Los tests de `tests/models` usan una base real y la limpian, por eso van aparte en `npm run test:models`. Los de `tests/migrations` y `tests/db` reconstruyen la base de pruebas ejecutando todas las migraciones, para probar las migraciones y las consultas SQL propias sobre el mismo esquema que producción; corren con `npm run test:db` y en un segundo job del CI con Postgres 14.11.
+**Estado actual**: `npm test` cubre controladores, middlewares y utilidades con los modelos mockeados, sin base de datos ni red, y corre en el CI de cada PR que cambia `API/`. Los tests de `tests/models` usan una base real y la limpian, por eso van aparte en `npm run test:models`. Los de `tests/migrations` y `tests/db` reconstruyen la base de pruebas ejecutando todas las migraciones, para probar las migraciones y las consultas SQL propias sobre el mismo esquema que producción; corren con `npm run test:db` y en un segundo job del CI con Postgres 14.25.
 
 ## Deployment
 
