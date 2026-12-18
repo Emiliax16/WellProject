@@ -354,6 +354,134 @@ El código está en el historial de git y la configuración local, en el respald
 cd ~/WellProject && tar xzf ~/sender-respaldo-<fecha>.tgz SENDER/wellproject/.env
 ```
 
+## Actualizar PostgreSQL a la 14.25 (una sola vez)
+
+Hasta diciembre de 2026 la base corría con la imagen `postgres:14.11-alpine3.19`, cuya versión es de febrero de 2024. La rama 14 de PostgreSQL publicó su última versión, la 14.25, en noviembre de 2026, y `docker-compose.yml` fija ahora `postgres:14.25-alpine3.24` (#112).
+
+Las versiones menores de una misma rama usan el mismo formato de datos, así que no hay migración: basta con recrear el contenedor `db` sobre el mismo volumen `postgres_data`, y volver atrás es el mismo cambio en sentido inverso.
+
+Este cambio no deja la base con soporte, porque la rama 14 ya no recibe parches. La migración a una versión con soporte sí cambia el formato de los datos y se planifica aparte en el mismo issue.
+
+Mientras el contenedor se recrea, la base no responde y la API devuelve error, así que un reporte que llegue en ese momento puede perderse si el dispositivo no reintenta. Por eso el corte se hace en una ventana sin reportes, elegida igual que en "Desplegar la API": revisando en los logs en qué minutos reportan los pozos y lejos de las 03:00 (reintento a la DGA) y de las 08:00 (alerta diaria).
+
+Las notas de versión de la 14.12 a la 14.25 piden pasos manuales en algunos casos: un script por el CVE-2024-4317 para las estadísticas extendidas, REINDEX de índices que no son btree, de índices btree sobre columnas `bpchar` y de índices de extensiones, recrear foreign keys de tablas particionadas y ajustar la configuración si hay replicación lógica.
+
+El esquema de la API no tiene nada de eso: solo índices btree, sin columnas `bpchar` ni `char(n)`, sin tablas particionadas, sin estadísticas extendidas, sin extensiones aparte de `plpgsql` y sin replicación lógica. La consulta del primer paso lo confirma en producción.
+
+Tampoco hace falta REINDEX por el cambio de Alpine 3.19 a 3.24. Las dos imágenes usan musl, que ordena el texto por código Unicode aunque la base use el locale `en_US.utf8`, y ese orden no cambia de musl 1.2.4 a 1.2.6.
+
+Una imagen basada en Debian (glibc), o una versión futura de musl que implemente collation, ordena distinto. Si el paso 2 de #112 cambia de imagen con `pg_upgrade`, habrá que reconstruir todos los índices de texto, como los únicos de correo, código de pozo, RUT de empresa y el de código, fecha y hora de `"wellData"`. Con `pg_dump` y `pg_restore` los índices se reconstruyen solos.
+
+### Antes del corte
+
+Estos pasos no cortan el servicio.
+
+1. Confirmar en una sesión de solo lectura que el esquema no tiene nada que las notas de versión pidan revisar. Debe responder `0|0|0|0|0|0`; si algún número no es 0, no se sigue hasta revisar la nota de versión que corresponda:
+
+   ```sh
+   sudo docker exec -e PGOPTIONS="-c default_transaction_read_only=on -c statement_timeout=30000" wellproject-db-1 \
+     psql -U <DB_USERNAME> -d db-well -Atc "SELECT
+       (SELECT count(*) FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid JOIN pg_am a ON a.oid = c.relam JOIN pg_namespace n ON n.oid = c.relnamespace WHERE a.amname <> 'btree' AND n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')),
+       (SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public' AND data_type = 'character'),
+       (SELECT count(*) FROM pg_partitioned_table),
+       (SELECT count(*) FROM pg_statistic_ext),
+       (SELECT count(*) FROM pg_extension WHERE extname <> 'plpgsql'),
+       (SELECT count(*) FROM pg_replication_slots) + (SELECT count(*) FROM pg_publication)"
+   ```
+
+2. Respaldar la base y comprobar que el respaldo se puede leer, con el mismo comando del paso 5 de "Desplegar la API". Antes conviene revisar con `df -h /` que quede espacio para el respaldo y para la imagen nueva. Si el respaldo falla, no se sigue:
+
+   ```sh
+   cd ~/WellProject
+   ( umask 077
+     sudo docker exec wellproject-db-1 pg_dump -U <DB_USERNAME> -d db-well -Fc > ~/respaldo-$(date +%F).dump \
+       && sudo docker exec -i wellproject-db-1 pg_restore -l < ~/respaldo-$(date +%F).dump > /dev/null \
+       && echo "respaldo OK" )
+   ```
+
+   Igual que en el despliegue, el respaldo contiene las credenciales DGA de los pozos en texto plano, así que se borra cuando ya no sea necesario.
+
+3. Crear un snapshot del volumen EBS de la instancia desde la consola de AWS (EC2, Volumes, el volumen de la instancia, Actions, Create snapshot) y esperar a que quede en estado `Completed`. Se toma con todo corriendo: para Postgres equivale a un corte de luz, del que se recupera solo al arrancar.
+
+   Es la vía de recuperación si se daña el volumen de Docker, mientras que el respaldo del paso 2 sirve para restaurar solo la base. El snapshot tiene costo, así que se puede borrar cuando la actualización lleve unos días sin problemas.
+
+4. Seguir los pasos 1 a 4 de "Desplegar la API" (anotar el commit actual en `~/deploys.log`, bajar `master` y revisar qué cambia) y aplicar el cambio:
+
+   ```sh
+   git merge --ff-only FETCH_HEAD
+   ```
+
+   El merge solo cambia archivos: la base sigue corriendo con la imagen anterior hasta el paso 7. El cambio de `docker-compose.yml` toca solo el servicio `db`, así que no obliga a reconstruir la API (paso 8 del despliegue). Si el despliegue no trae otros cambios, la API tampoco necesita el reinicio del paso 9; si los trae, se completan los pasos 7 a 10 del despliegue antes de seguir.
+
+5. Descargar la imagen nueva. Solo la descarga: el contenedor en uso no cambia y no hay corte:
+
+   ```sh
+   sudo docker-compose pull db
+   sudo docker images postgres    # debe aparecer 14.25-alpine3.24, junto a la 14.11-alpine3.19
+   ```
+
+   La imagen anterior no se borra hasta que la actualización lleve unos días sin problemas, porque es la que usa la vuelta atrás.
+
+### Corte, en la ventana sin reportes
+
+6. Anotar los conteos de las tablas principales en una sesión de solo lectura. Se toman recién ahora, justo antes de detener la base, porque `"wellData"` crece con cada reporte:
+
+   ```sh
+   sudo docker exec -e PGOPTIONS="-c default_transaction_read_only=on -c statement_timeout=30000" wellproject-db-1 \
+     psql -U <DB_USERNAME> -d db-well -c 'SELECT (SELECT count(*) FROM users) AS users, (SELECT count(*) FROM clients) AS clients,
+       (SELECT count(*) FROM wells) AS wells, (SELECT count(*) FROM "wellData") AS "wellData"' > ~/conteos-antes.txt
+   cat ~/conteos-antes.txt
+   ```
+
+7. Detener la base con un margen amplio y recrearla con la imagen nueva:
+
+   ```sh
+   sudo docker stop -t 60 wellproject-db-1 && sudo docker-compose up -d --no-deps db
+   ```
+
+   `stop -t 60` le da a Postgres el tiempo para cerrar limpio, sin depender del margen con que se creó el contenedor actual. `--no-deps` evita que docker-compose toque la API. Como en el resto de la guía, aquí tampoco se usa `docker-compose down` ni `up -d` sin `--no-deps`, ni `docker volume prune` (ver "Problemas conocidos").
+
+### Verificación
+
+8. Revisar que Postgres arrancó con los datos existentes y sin errores. En el log deben aparecer `Skipping initialization`, que indica que usó el directorio de datos que ya existía, `starting PostgreSQL 14.25` y `database system is ready to accept connections`, sin líneas `FATAL` ni `PANIC`.
+
+   También debe aparecer `database system was shut down at`, que confirma que la base anterior cerró limpio; `was interrupted` indicaría que se recuperó de un corte:
+
+   ```sh
+   sudo docker logs wellproject-db-1 2>&1 | grep -E 'Skipping|shut down at|interrupted|starting PostgreSQL|ready to accept|FATAL|PANIC'
+   sudo docker exec wellproject-db-1 psql -U <DB_USERNAME> -d db-well -Atc 'SELECT version()'    # PostgreSQL 14.25
+   ```
+
+9. Repetir los conteos del paso 6, cambiando el archivo de destino por `~/conteos-despues.txt`, y compararlos:
+
+   ```sh
+   diff ~/conteos-antes.txt ~/conteos-despues.txt && echo "conteos iguales"
+   ```
+
+   Si entre ambos conteos llegó un reporte, `"wellData"` sube en esa cantidad. Cualquier otra diferencia es motivo para detenerse y revisar antes de seguir.
+
+10. Confirmar que la API volvió a conectarse a la base. No hace falta reiniciarla: Sequelize descarta las conexiones cortadas y abre otras, así que la primera consulta después del corte puede fallar y las siguientes responden:
+
+    ```sh
+    curl -s -o /dev/null -w "%{http_code}\n" https://promedicionbackend.com/health    # 200
+    ```
+
+    Solo si `/health` sigue respondiendo 503 después de un minuto, se reinicia la API con `sudo docker-compose restart -t 15 api` y se vuelve a comprobar.
+
+11. Esperar al siguiente reporte de cada pozo activo, confirmar que aparece una línea `[dga]` en el log de la API y que el reporte quedó guardado, con la consulta de último reporte por pozo de "Consultas a la base". Luego, registrar el commit nuevo con `echo "despues=$(git rev-parse HEAD)" >> ~/deploys.log`.
+
+### Volver atrás
+
+Como la 14.11 lee el mismo formato de datos, volver atrás no requiere restaurar nada. Se mueve el código al commit anotado en `~/deploys.log` y se recrea el contenedor con la imagen anterior, con los mismos dos comandos del paso 7:
+
+```sh
+cd ~/WellProject
+git reset --keep <commit-anterior>
+sudo docker stop -t 60 wellproject-db-1 && sudo docker-compose up -d --no-deps db
+```
+
+Después se repite la verificación de los pasos 8 a 11, esperando `PostgreSQL 14.11`, y en el último paso se registra `rollback=` en lugar de `despues=`. El respaldo del paso 2 y el snapshot del paso 3 solo hacen falta si la base no arranca o los datos no coinciden. Restaurar el respaldo reemplaza todos los datos, incluidos los reportes recibidos después de tomarlo, como se explica en "Volver atrás" de "Desplegar la API".
+
 ## Alertas de monitoreo
 
 La API ejecuta un job interno una vez al día, a las 08:00 de `CRON_TIMEZONE`, que revisa qué pozos activos llevan más de 6 horas sin reportar y qué mediciones no llegaron a la DGA. Envía el correo si algún pozo pasó a ese estado desde el chequeo anterior o si alguna medición de ayer sigue sin aceptarse (ver más abajo). Los pozos que ya estaban caídos, por ejemplo por una falla de hardware conocida, aparecen al final del correo como recordatorio, pero no lo disparan por sí solos.
@@ -376,5 +504,6 @@ Los siguientes puntos están registrados como issues o pendientes y explican com
 
 - La rotación de logs (5 archivos de 20 MB por contenedor) solo aplica a los contenedores recreados después de noviembre de 2026. Conviene revisar el tamaño con `sudo du -sh /var/lib/docker/containers`.
 - Sequelize ya no imprime cada consulta SQL. Para diagnosticar se puede activar con `DB_LOGGING=true` en `API/.env` y reiniciar la API.
+- PostgreSQL 14 ya no recibe parches desde noviembre de 2026. La 14.25 es su última versión, y la migración a una versión con soporte está pendiente en el #112.
 - Producción corre con `NODE_ENV=development`, y `config/config.js` solo define `development` y `test`. Cambiar `NODE_ENV` a `production` sin agregar antes esa configuración deja a la API sin conexión a la base.
 - `docker-compose up -d -V` deja un volumen anónimo huérfano en cada ejecución. Se pueden listar con `sudo docker volume ls -f dangling=true`. No se debe usar `docker volume prune` si el contenedor de la base no existe, por ejemplo después de un `down`, porque en ese momento ningún contenedor referencia su volumen y según la versión de Docker podría borrarse junto con los datos.
