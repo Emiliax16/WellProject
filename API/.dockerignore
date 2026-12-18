@@ -1,0 +1,7 @@
+# En producción el código y el `.env` llegan al contenedor por el volumen
+# `./API` de docker-compose, y `node_modules` sale de la imagen. Sin esta lista,
+# `COPY . .` copiaba a la imagen el `.env` y sus respaldos, y si existía un
+# `node_modules` en el host, lo ponía encima del que instaló `npm ci`.
+node_modules
+.env
+.env.*

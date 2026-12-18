@@ -11,7 +11,7 @@ Hasta noviembre de 2026 existía además el SENDER, un servicio en Ruby on Rails
 ## Stack Tecnológico - API
 
 ### Core
-- **Node.js** 21 (Alpine en Docker)
+- **Node.js** 26 (Alpine en Docker)
 - **Express.js** 4.19.2 - Framework web
 - **PostgreSQL** 14.11 - Base de datos
 - **Sequelize** 6.37.3 - ORM

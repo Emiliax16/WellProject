@@ -16,7 +16,7 @@ services:
       dockerfile: development.Dockerfile
       args:
         API_PORT: 3000
-        NODE_VERSION: 21-alpine
+        NODE_VERSION: 26-alpine
     container_name: api
     # Producción corre con `node`, no con nodemon: si el proceso termina por un
     # error, el contenedor se detiene y Docker lo levanta de nuevo
